@@ -20,9 +20,7 @@ scratch/
 #  Editor
 .vscode/
 
-
 # Personal files in the project root (sample_data/ is kept)
 /before.png
 /cloudy.png
 /Valencia,*
-

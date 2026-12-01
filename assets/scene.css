@@ -105,6 +105,14 @@ input[type=range]::-moz-range-progress { height: 3px; border-radius: 3px; backgr
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: -5.5px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); }
 input[type=range]::-moz-range-thumb { width: 9px; height: 9px; border-radius: 50%; background: #fff; border: 3px solid var(--accent); }
 
+/* Laptop and projector widths: keep the viewer dock on one row so it does not cover the image labels */
+@media (max-width: 1500px) {
+    .viewer .dock { gap: 6px; padding: 6px 8px; }
+    .viewer .seg button, .viewer .chip { padding: 0 7px; }
+    .viewer input[type=range] { width: 80px; }
+    .viewer .range { gap: 6px; }
+}
+
 /* ---------- Dashboard ---------- */
 .dash .stage { display: grid; grid-template-columns: 290px minmax(0, 1fr) 290px; gap: 14px; padding: 14px; min-height: 760px; }
 .col { position: relative; z-index: 5; display: flex; flex-direction: column; gap: 12px; min-width: 0; pointer-events: none; }

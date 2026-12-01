@@ -149,6 +149,7 @@ def align_images_feature_based(
     aligned = cv2.warpPerspective(img_to_align, homography, (w, h), flags=cv2.INTER_LINEAR)
 
     meta["success"] = True
+    meta["homography"] = homography.tolist()
     meta["message"] = f"Successfully aligned images using {inlier_count} geometric consensus inliers."
     return aligned, meta
 
@@ -510,6 +511,7 @@ def detect_clouds_and_shadows(
     min_channel_threshold: int = 145,
     detect_shadows: bool = True,
     shadow_brightness_threshold: int = 55,
+    shadow_relative_darkness: float = 0.6,
     morph_kernel_size: int = 5,
 ) -> Dict[str, Any]:
     """
@@ -519,7 +521,9 @@ def detect_clouds_and_shadows(
     - Clouds are characteristically bright across all visible bands (R, G, B) with high
       luminance and low chroma/saturation (white or pale grey).
     - In HSV space: V >= brightness_threshold AND S <= max_saturation_threshold AND min(R,G,B) >= min_channel_threshold.
-    - Cloud shadows are low-reflectance, high-contrast dark patches (V <= shadow_brightness_threshold).
+    - Cloud shadows are dark patches near clouds: V at most shadow_brightness_threshold, or
+      shadow_relative_darkness times the median brightness of the clear scene if that is higher.
+      Blue-dominant pixels are left out, since dark water is not a shadow.
 
     Returns:
         dict containing:
@@ -565,20 +569,26 @@ def detect_clouds_and_shadows(
 
     # 2. Shadow Mask Criteria
     shadow_mask = np.zeros((h, w), dtype=np.uint8)
-    if detect_shadows and np.count_nonzero(cloud_mask) > 0:
-        # Shadows are very dark (low V) and not part of the cloud
+    cloud_count = int(np.count_nonzero(cloud_mask))
+    if detect_shadows and 0 < cloud_count < total_pixels:
+        # Shadows are dark relative to this scene's clear ground, not part of the cloud, and not water
+        shadow_cut = max(shadow_brightness_threshold, shadow_relative_darkness * float(np.median(val[cloud_mask == 0])))
+        r, g, b = (image_rgb[:, :, i].astype(np.int16) for i in range(3))
+        watery = (b > g) & (b > r)
         raw_shadow = (
-            (val <= shadow_brightness_threshold) &
-            (cloud_mask == 0)
+            (val <= shadow_cut) &
+            (cloud_mask == 0) &
+            ~watery
         ).astype(np.uint8) * 255
 
-        # Cloud shadows are geographically localized near clouds; dilate cloud mask to restrict search zone
-        cloud_vicinity = cv2.dilate(cloud_mask, kernel, iterations=6)
+        # A shadow falls within a distance that grows with the cloud's size
+        reach = int(np.clip(0.15 * np.sqrt(cloud_count), 12, 0.08 * max(h, w)))
+        reach_kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * reach + 1, 2 * reach + 1))
+        cloud_vicinity = cv2.dilate(cloud_mask, reach_kernel)
         raw_shadow = cv2.bitwise_and(raw_shadow, cloud_vicinity)
 
         shadow_clean = cv2.morphologyEx(raw_shadow, cv2.MORPH_OPEN, kernel, iterations=1)
         shadow_mask = cv2.morphologyEx(shadow_clean, cv2.MORPH_CLOSE, kernel, iterations=1)
-
     # Combined obscured mask
     obscured_mask = cv2.bitwise_or(cloud_mask, shadow_mask)
 
@@ -666,6 +676,16 @@ def remove_clouds_with_reference(
 
     total_obscured_px = int(np.count_nonzero(total_obscured > 0))
 
+    # A warped reference leaves a black border where it has no pixels; nothing is taken from there
+    if align_meta.get("homography") is not None:
+        coverage = cv2.warpPerspective(
+            np.full(ref_resized.shape[:2], 255, dtype=np.uint8),
+            np.array(align_meta["homography"], dtype=np.float64),
+            (w, h),
+            flags=cv2.INTER_NEAREST,
+        )
+        total_obscured = cv2.bitwise_and(total_obscured, coverage)
+
     # Initialize de-clouded output
     declouled_image = cloudy_image.copy()
 
@@ -685,6 +705,8 @@ def remove_clouds_with_reference(
     if blend_boundary:
         # Smooth alpha feathering on the boundary (kernel 7x7)
         mask_blur = cv2.GaussianBlur(total_obscured.astype(np.float32) / 255.0, (7, 7), 0)
+        if align_meta.get("homography") is not None:
+            mask_blur[coverage == 0] = 0.0
         mask_blur_3d = np.repeat(mask_blur[:, :, np.newaxis], 3, axis=2)
 
         # Blend: (1 - mask)*cloudy + mask*reference
@@ -694,7 +716,7 @@ def remove_clouds_with_reference(
         # Direct pixel replacement
         declouled_image[total_obscured > 0] = aligned_ref[total_obscured > 0]
 
-    replaced_px = total_obscured_px
+    replaced_px = int(np.count_nonzero(total_obscured > 0))
     rep_pct = (replaced_px / max(1, total_obscured_px)) * 100.0
 
     return {
@@ -793,18 +815,21 @@ def full_pipeline(
         close_iterations=close_iter,
     )
 
-    # 7. Contour Filtering
-    final_mask, contours, region_meta = filter_contours(
-        morph_mask, min_area=min_contour_area
-    )
-
-    # 8. Standardize cloud mask if provided
+    # 7. Standardize cloud mask if provided. A cloud in one image differs from the ground
+    # in the other, so obscured pixels are dropped before regions are counted.
     cloud_mask_resized = None
+    region_input = morph_mask
     if cloud_mask is not None:
         h, w = b_prep.shape[:2]
         cloud_mask_resized = cv2.resize(cloud_mask, (w, h), interpolation=cv2.INTER_NEAREST)
         if cloud_mask_resized.ndim == 3:
             cloud_mask_resized = cv2.cvtColor(cloud_mask_resized, cv2.COLOR_RGB2GRAY)
+        region_input = cv2.bitwise_and(morph_mask, cv2.bitwise_not(cloud_mask_resized))
+
+    # 8. Contour Filtering
+    final_mask, contours, region_meta = filter_contours(
+        region_input, min_area=min_contour_area
+    )
 
     # 9. Visualizations
     heatmap_rgb = generate_color_map(diff_img)

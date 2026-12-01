@@ -1,6 +1,5 @@
 @echo off
 cd /d "%~dp0"
 echo Starting FloodVision...
-call .\venv\Scripts\activate.bat
-streamlit run app.py
+"%~dp0venv\Scripts\python.exe" -m streamlit run app.py
 pause

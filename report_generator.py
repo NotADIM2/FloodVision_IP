@@ -490,6 +490,13 @@ def generate_cloud_removal_pdf_report(
         ref_display = filename_reference if (has_ref and filename_reference) else ("Clear Reference" if has_ref else "None (Masking Only)")
 
         method_label = "Temporal Reference Replacement" if has_ref else cloud_results.get("method", "Intelligent Single-Image Inpainting")
+        align_meta = cloud_results.get("alignment_metadata") or {}
+        if not has_ref:
+            alignment_label = "N/A (Single-Image Mode)"
+        elif align_meta.get("success"):
+            alignment_label = f"ORB Homography Aligned ({align_meta.get('inliers', 0)} inliers)"
+        else:
+            alignment_label = "Not aligned (reference used as supplied)"
         config_data = [
             [
                 Paragraph("<b>Target Capture:</b>", body_style),
@@ -501,7 +508,7 @@ def generate_cloud_removal_pdf_report(
                 Paragraph("<b>Restoration Method:</b>", body_style),
                 Paragraph(f"{method_label}", body_style),
                 Paragraph("<b>Geometric Alignment:</b>", body_style),
-                Paragraph(f"{'ORB Homography Aligned' if has_ref else 'N/A (Single-Image Mode)'}", body_style),
+                Paragraph(alignment_label, body_style),
             ],
         ]
 

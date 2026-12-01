@@ -334,3 +334,58 @@ def test_nepal_user_picture_pipeline():
         assert inpainted.shape == img_rgb.shape
 
 
+
+
+def test_shadow_detection_finds_the_sample_shadow():
+    """The bundled cloud sample's shadow is dark relative to the scene, not below a fixed level."""
+    from PIL import Image
+    folder = "sample_data/pair3_satellite_cloud_removal/"
+    cloudy = np.array(Image.open(folder + "cloudy.png").convert("RGB"))
+    clear = np.array(Image.open(folder + "clear_reference.png").convert("RGB"))
+    det = detect_clouds_and_shadows(cloudy)
+    value = cv2.cvtColor(cloudy, cv2.COLOR_RGB2HSV)[:, :, 2].astype(float)
+    value_clear = cv2.cvtColor(clear, cv2.COLOR_RGB2HSV)[:, :, 2].astype(float)
+    truth = ((value + 1) / (value_clear + 1) < 0.7) & (det["cloud_mask"] == 0)
+    found = det["shadow_mask"] > 0
+    assert (found & truth).sum() / (found | truth).sum() > 0.9
+
+
+def test_dark_water_beside_a_cloud_is_not_a_shadow():
+    img = np.full((120, 120, 3), [90, 130, 80], dtype=np.uint8)
+    img[30:60, 30:60] = [245, 245, 245]
+    img[62:80, 30:60] = [20, 40, 70]  # dark blue water
+    img[30:60, 62:80] = [30, 45, 28]  # dark green shadow
+    det = detect_clouds_and_shadows(img)
+    assert det["shadow_mask"][70, 45] == 0
+    assert det["shadow_mask"][45, 70] == 255
+
+
+def test_change_regions_exclude_clouds():
+    """A cloud in the after image is not a flood region."""
+    before = np.full((100, 100, 3), 80, dtype=np.uint8)
+    after = before.copy()
+    after[10:40, 10:40] = 250  # cloud
+    after[60:90, 60:90] = 200  # real change
+    cloud = np.zeros((100, 100), dtype=np.uint8)
+    cloud[8:42, 8:42] = 255
+    res = full_pipeline(before, after, threshold_value=30, min_contour_area=20, cloud_mask=cloud)
+    assert res["statistics"]["number_of_regions"] == 1
+    assert not res["final_mask"][cloud > 0].any()
+
+
+def test_reference_restoration_never_copies_the_warp_border():
+    from image_processing import remove_clouds_with_reference
+    rng = np.random.default_rng(3)
+    clear = rng.integers(40, 200, (200, 200, 3), dtype=np.uint8)
+    clear = cv2.GaussianBlur(clear, (5, 5), 0)
+    # The cloudy image sees the same ground shifted 20 px, so aligning moves the reference
+    cloudy = np.zeros_like(clear)
+    cloudy[:, 20:] = clear[:, :-20]
+    cloudy[:, :20] = clear[:, :20]
+    mask = np.zeros((200, 200), dtype=np.uint8)
+    mask[60:120, 0:60] = 255
+    out = remove_clouds_with_reference(cloudy, clear, mask, enable_alignment=True, blend_boundary=True)
+    assert out["alignment_metadata"]["success"]
+    restored = out["declouded_image"][60:120, 0:60]
+    assert restored.max(axis=2).min() > 0
+    assert out["replacement_percentage"] < 100.0

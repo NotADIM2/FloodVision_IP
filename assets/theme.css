@@ -323,6 +323,13 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, input:focus-v
 .hero-title { font-family: 'Inter', system-ui, sans-serif !important; font-size: clamp(2.2rem, 5.3vw, 4.6rem) !important; font-weight: 700 !important; letter-spacing: -.035em; line-height: 1.08 !important; margin: 22px auto 16px !important; padding: 0 !important; max-width: 18ch; color: var(--text); }
 .hero-sub { font-size: clamp(.95rem, 1.3vw, 1.14rem); line-height: 1.55; color: var(--muted); max-width: 60ch; margin: 0 auto 6px !important; }
 
+/* About: what each workflow does, step by step */
+.how { padding: 4px 8px 10px; }
+.how .wf-desc { margin: 0 0 10px !important; font-size: .84rem; color: var(--text); }
+.how-steps { list-style: none; counter-reset: step; margin: 0 !important; padding: 0 !important; }
+.how-steps li { counter-increment: step; position: relative; padding: 0 0 9px 30px; margin: 0 !important; font-size: .8rem; line-height: 1.45; color: var(--muted); }
+.how-steps li::before { content: counter(step); position: absolute; left: 0; top: 0; width: 19px; height: 19px; border-radius: 50%; background: var(--panel); border: 1px solid var(--line-strong); font-family: var(--mono); font-size: .64rem; line-height: 17px; text-align: center; color: var(--accent-deep); }
+
 /* Workspace rows: white circle, title, arrow */
 [class*="st-key-wsrow_"] .stButton button {
     justify-content: flex-start !important;

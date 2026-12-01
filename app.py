@@ -273,7 +273,6 @@ def execute_cloud_removal_pipeline():
     else:
         inpainted, inpaint_meta = inpaint_cloudy_regions(c_img, det_res["obscured_mask"])
         obs_px = det_res["obscured_pixels"]
-        obs_pct = det_res["obscured_percentage"]
         rem_res = {
             "declouled_image": inpainted,
             "declouded_image": inpainted,
@@ -282,7 +281,8 @@ def execute_cloud_removal_pipeline():
             "total_pixels": det_res["total_pixels"],
             "obscured_pixels": obs_px,
             "replaced_pixels": obs_px,
-            "replacement_percentage": obs_pct,
+            # Same meaning as with a reference: the share of the obscured area that was filled
+            "replacement_percentage": 100.0 if obs_px > 0 else 0.0,
             "inpaint_metadata": inpaint_meta,
             "method": "Intelligent Single-Image Inpainting" if obs_px > 0 else "Clear Observation Verified (0.0% Cloud Cover)",
         }
@@ -385,6 +385,8 @@ def execute_flood_risk_pipeline():
 
 def run_all_pipelines():
     """Run every workflow, staging the bundled samples if nothing is loaded."""
+    if st.session_state.get("risk_image") is None and st.session_state.get("real_satellite_samples"):
+        load_real_sample(st.session_state["real_satellite_samples"][0])
     if st.session_state.get("cloud_target") is None and st.session_state.get("cloud_samples"):
         c_item = st.session_state["cloud_samples"][0]
         load_cloud_sample(c_item["cloudy_path"], c_item.get("clear_path"), c_item["title"], c_item["imagery_type"])
@@ -595,6 +597,11 @@ if "pipeline_auto_initialized" not in st.session_state:
 
         if st.session_state.get("flood_results") is None and st.session_state.get("flood_before") is not None:
             execute_flood_analysis_pipeline()
+
+        if st.session_state.get("cloud_target") is None and st.session_state.get("cloud_samples"):
+            c_item = st.session_state["cloud_samples"][0]
+            load_cloud_sample(c_item["cloudy_path"], c_item.get("clear_path"), c_item["title"], c_item["imagery_type"])
+            execute_cloud_removal_pipeline()
 
 
 # ==============================================================================
@@ -1006,17 +1013,19 @@ elif st.session_state["nav"] == "Cloud Removal":
             ref_active = rest.get("aligned_reference") is not None
             align_meta = rest.get("alignment_metadata") or {}
             if ref_active:
-                mode_val = f"Aligned ({align_meta.get('inliers', 0)})" if align_meta.get("success", False) else "Not aligned"
+                rows = [("Filled from", "Clear image")]
+                rows.append(("Alignment", f"{align_meta.get('inliers', 0)} matched points" if align_meta.get("success", False) else "Not aligned"))
             else:
-                mode_val = "Estimated" if det["obscured_pixels"] > 0 else "Clear sky"
+                rows = [("Filled from", "Estimated" if det["obscured_pixels"] > 0 else "Nothing to fill")]
 
             with panel("cloud_results", "Results", f"{c_res['seconds']:.2f} s"):
                 stat_grid([
                     ("Cloud cover", f"{det['cloud_percentage']:.1f}%", ""),
                     ("Cloud shadow", f"{det['shadow_percentage']:.1f}%", ""),
-                    ("Pixels restored", f"{rest['replacement_percentage']:.1f}%", ""),
-                    ("Restoration", esc(mode_val), ""),
+                    ("Obscured", f"{det['obscured_percentage']:.1f}%", ""),
+                    ("Filled", f"{rest['replacement_percentage']:.1f}%", ""),
                 ])
+                kv_list(rows)
                 if "inpaint_metadata" in rest and det["obscured_pixels"] > 0:
                     note("<b>Estimated fill,</b> not observed ground. Add a clear image for real pixels.", "warn")
 
@@ -1258,7 +1267,7 @@ elif st.session_state["nav"] == "Flood Analysis":
                         short_a="Before",
                         short_b="After",
                         layer1="Changes",
-                        layer2="Excluded clouds",
+                        layer2="Clouds",
                         height=760,
                     )
 
@@ -1315,7 +1324,7 @@ elif st.session_state["nav"] == "Results & Export":
                 kv_list([
                     ("Cloud cover", f"{det['cloud_percentage']:.2f}%"),
                     ("Cloud shadow", f"{det['shadow_percentage']:.2f}%"),
-                    ("Pixels restored", f"{rest['replacement_percentage']:.2f}%"),
+                    ("Obscured area filled", f"{rest['replacement_percentage']:.2f}%"),
                 ])
                 cloud_export_controls("hub")
             else:
@@ -1352,24 +1361,39 @@ elif st.session_state["nav"] == "About":
     st.button("Open a scene  →", key="about_cta", on_click=navigate_to, args=("Home",))
 
     col_w1, col_w2, col_w3 = st.columns(3, gap="small")
-    for col, (ws_key, ws_title, ws_icon, ws_page, ws_tab) in zip(
+    for col, (ws_key, ws_title, ws_icon, ws_page, ws_tab, ws_desc, ws_steps) in zip(
         (col_w1, col_w2, col_w3),
         (
-            ("risk", "Flood risk", ":material/water:", "Flood Analysis", "Flood risk"),
-            ("cloud", "Cloud removal", ":material/cloud:", "Cloud Removal", None),
-            ("change", "Before / after", ":material/layers:", "Flood Analysis", "Before / after"),
+            (
+                "risk", "Flood risk", ":material/water:", "Flood Analysis", "Flood risk",
+                "Which land in one image is most exposed to flooding.",
+                ["Find open water from colour and texture", "Measure distance from every pixel to water", "Estimate runoff from vegetation and soil", "Combine into a 0–1 score and classify"],
+            ),
+            (
+                "cloud", "Cloud removal", ":material/cloud:", "Cloud Removal", None,
+                "Find clouds and their shadows, then fill them from a clear image.",
+                ["Mark bright, colourless pixels as cloud", "Mark dark ground beside clouds as shadow", "Align a clear image of the same area", "Copy its pixels into the obscured area"],
+            ),
+            (
+                "change", "Before / after", ":material/layers:", "Flood Analysis", "Before / after",
+                "What changed between two images of the same place.",
+                ["Match size, and optionally align", "Subtract brightness pixel by pixel", "Threshold and remove noise", "Drop clouds, then count changed regions"],
+            ),
         ),
     ):
         with col:
             st.button(ws_title, icon=ws_icon, key=f"wsrow_{ws_key}", width="stretch", on_click=navigate_to, args=(ws_page, ws_tab))
+            steps = "".join(f"<li>{step}</li>" for step in ws_steps)
+            render_html(f'<div class="how"><p class="wf-desc">{ws_desc}</p><ol class="how-steps">{steps}</ol></div>')
 
-    with st.expander("Method and data sources"):
+    with st.expander("Method and data sources", expanded=True):
         rows = [
             ("Flood susceptibility", "0.65 · water proximity + 0.35 · surface runoff"),
             ("Water proximity", "exp(-distance to water / buffer)"),
             ("Risk classes", "High ≥ 0.58, Moderate ≥ 0.35, otherwise Lower"),
             ("Vegetation", "GLI = (2G - R - B) / (2G + R + B)"),
             ("Clouds", "Brightness ≥ 185, saturation ≤ 70"),
+            ("Cloud shadows", "Brightness ≤ 0.6 · median clear brightness, near a cloud, not water"),
             ("Change", "|before - after| > threshold, then opening and closing"),
         ]
         body = "".join(f"<tr><td>{name}</td><td>{formula}</td></tr>" for name, formula in rows)

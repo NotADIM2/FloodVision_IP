@@ -166,8 +166,19 @@ def test_nav_button_changes_page(offline):
     assert at.session_state["nav"] == "About"
 
 
+def test_startup_runs_every_workflow(offline):
+    at = AppTest.from_file(APP_PATH, default_timeout=120)
+    at.run()
+    assert not at.exception
+    assert at.session_state["risk_results"] is not None
+    assert at.session_state["cloud_results"] is not None
+    assert at.session_state["flood_results"] is not None
+
+
 def test_run_all_completes_every_workflow(offline):
     at = AppTest.from_file(APP_PATH, default_timeout=120)
+    # Skip the startup run, so nothing is loaded and Run all has everything to do
+    at.session_state["pipeline_auto_initialized"] = True
     at.run()
     assert at.session_state["cloud_results"] is None
     at.button(key="topbar_run_all").click().run()
